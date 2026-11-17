@@ -48,33 +48,29 @@ Load pattern: Ramp-up, steady, ramp-down
 
 ## 4. Consumer Performance Benchmark
 
-Status: In progress
+Environment: Local development machine<br>
+Kafka partitions: 3<br>
+Workload: 200,000 new events per run
 
-### Consumer Benchmark — Run 1
+| Consumers | Batch Size | Events | Duration | Throughput | Final Lag |
+| --------: | ---------: | -----: | -------: | ---------: | --------: |
+| 1 | 100 | 200,000 | 147.15s | 1,359.12 events/s | 0 |
+| 3 | 100 | 200,000 | 66.30s | 3,016.64 events/s | 0 |
+| 3 | 500 | 200,000 | 45.98s | 4,349.41 events/s | 0 |
 
-- Events processed: 200,000
-- Consumer instances: 1
-- Configured batch size: 100
-- Elapsed time: 147.15 seconds
-- Estimated throughput: 1,359.12 events/sec
-- Final consumer lag: 0
-- PostgreSQL final row count: 210,100
-- Measurement method: Manual wall-clock timing
+### Key Findings
 
-> **Note:** This is a preliminary local benchmark. The measured duration includes manual timing overhead.
+- Parallel consumer scaling improved throughput by 122% when increasing from 1 to 3 consumers at batch size 100.
+- Increasing batch size from 100 to 500 with 3 consumers improved throughput by an additional 44%.
+- The best configuration achieved approximately 4,349 events/sec, a 3.2x improvement over the baseline.
+- Kafka consumer lag reached zero across all 3 partitions.
 
-Configurations:
+### Limitations
 
-- [x] 1 consumer, batch size 100
-- [ ] 3 consumers, batch size 100
-- [ ] 3 consumers, batch size 500
-
-Metrics to collect:
-
-- Consumer throughput (events/sec)
-- Processing duration
-- Consumer lag
-- Batch processing p95 latency
+- All benchmarks were conducted on a single local machine.
+- Each configuration was measured once.
+- Processing duration was estimated using PowerShell wall-clock timing, including startup and polling overhead.
+- Results do not establish production throughput.
 
 ## 5. Limitations
 
