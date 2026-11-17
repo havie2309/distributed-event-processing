@@ -1,4 +1,4 @@
-# 💰 FinBud — Financial Decision-Making Backend for Gen Z
+# FinBud — Financial Decision-Making Backend for Gen Z
 
 A high-performance Go backend that helps Gen-Z users make smarter financial decisions through simulations, profiling, and event-driven insights.
 
