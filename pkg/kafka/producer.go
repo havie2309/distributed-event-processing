@@ -26,7 +26,7 @@ func NewProducer(brokers, topic string) *Producer {
 	w := &kafkago.Writer{
 		Addr:         kafkago.TCP(splitCSV(brokers)...),
 		Topic:        topic,
-		Balancer:     &kafkago.LeastBytes{},
+		Balancer:     &kafkago.Hash{},
 		BatchTimeout: 10 * time.Millisecond, // low latency
 		RequiredAcks: kafkago.RequireOne,
 		Async:        false, // set true for fire-and-forget

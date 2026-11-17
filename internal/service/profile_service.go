@@ -106,7 +106,7 @@ func (s *ProfileService) emitProfileUpdatedEvent(profile *domain.FinancialProfil
 		"event_id":       eventID,
 		"correlation_id": eventID,
 		"user_id":        profile.UserID.String(),
-		"timestamp":      now.Format(time.RFC3339),
+		"timestamp":      now.Format(time.RFC3339Nano),
 		"data":           profile,
 	})
 	if err != nil {

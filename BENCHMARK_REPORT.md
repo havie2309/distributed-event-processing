@@ -19,11 +19,11 @@
 - `KAFKA_CONSUMER_MAX_RETRIES`:
 
 ## API Load Results (k6)
-- RPS:
-- Error rate:
-- p50 latency:
-- p95 latency:
-- p99 latency:
+
+| VUs | RPS | Error rate | p50 | p95 | p99 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 57.26 | 0.00% | 4.29ms | 7.65ms | 18.21ms |
+| 30 |  |  |  |  |  |
 
 ## Ingestion Pipeline Results
 - Consumer throughput (events/sec):
