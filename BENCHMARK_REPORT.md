@@ -23,7 +23,7 @@
 | VUs | RPS | Error rate | p50 | p95 | p99 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 10 | 57.26 | 0.00% | 4.29ms | 7.65ms | 18.21ms |
-| 30 |  |  |  |  |  |
+| 30 | 132.21 | 0.00% | 5.10ms | 19.48ms | 57.81ms |
 
 ## Ingestion Pipeline Results
 - Consumer throughput (events/sec):
