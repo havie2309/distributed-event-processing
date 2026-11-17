@@ -21,9 +21,11 @@ func NewConsumer(brokers, topic, groupID string) *Consumer {
 		Topic:           topic,
 		MinBytes:        1,
 		MaxBytes:        10e6,
-		CommitInterval:  0, // manual commit to keep batch control
+		StartOffset:     kafkago.FirstOffset,
+		CommitInterval:  0,
 		ReadLagInterval: -1,
 	})
+
 	return &Consumer{reader: reader}
 }
 
