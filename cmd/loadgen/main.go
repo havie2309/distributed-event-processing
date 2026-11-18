@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type options struct {
 	workers   int
 	userPool  int
 	timeout   time.Duration
+	runID     string
 }
 
 type batchRange struct {
@@ -110,7 +112,8 @@ func run() error {
 	var published atomic.Int64
 
 	log.Printf(
-		"loadgen: publishing count=%d topic=%s brokers=%s workers=%d batch_size=%d users=%d",
+		"loadgen: publishing run_id=%s count=%d topic=%s brokers=%s workers=%d batch_size=%d users=%d",
+		opts.runID,
 		opts.count,
 		opts.topic,
 		strings.Join(opts.brokers, ","),
@@ -133,7 +136,7 @@ func run() error {
 			defer workers.Done()
 
 			for job := range jobs {
-				messages, err := buildMessages(job, userIDs)
+				messages, err := buildMessages(job, userIDs, opts.runID)
 				if err == nil {
 					err = writer.WriteMessages(workerCtx, messages...)
 				}
@@ -202,6 +205,11 @@ func parseOptions() (options, error) {
 	workersFlag := flag.Int("workers", min(runtime.GOMAXPROCS(0), 8), "concurrent publishers")
 	userPoolFlag := flag.Int("users", 10_000, "number of deterministic user IDs")
 	timeoutFlag := flag.Duration("timeout", 10*time.Minute, "overall timeout; 0 disables it")
+	runIDFlag := flag.String(
+		"run-id",
+		fmt.Sprintf("loadgen-%s-%s", time.Now().UTC().Format("20060102T150405Z"), uuid.NewString()[:8]),
+		"unique event ID prefix (letters, digits, underscore, and hyphen only)",
+	)
 	flag.Parse()
 
 	brokers := splitCSV(*brokersFlag)
@@ -226,6 +234,9 @@ func parseOptions() (options, error) {
 	if *timeoutFlag < 0 {
 		return options{}, fmt.Errorf("timeout must not be negative")
 	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`, *runIDFlag); !matched {
+		return options{}, fmt.Errorf("run-id must match [A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+	}
 
 	return options{
 		brokers:   brokers,
@@ -235,15 +246,16 @@ func parseOptions() (options, error) {
 		workers:   *workersFlag,
 		userPool:  *userPoolFlag,
 		timeout:   *timeoutFlag,
+		runID:     *runIDFlag,
 	}, nil
 }
 
-func buildMessages(job batchRange, userIDs []string) ([]kafkago.Message, error) {
+func buildMessages(job batchRange, userIDs []string, runID string) ([]kafkago.Message, error) {
 	messages := make([]kafkago.Message, 0, job.end-job.start)
 
 	for sequence := job.start; sequence < job.end; sequence++ {
 		userID := userIDs[sequence%int64(len(userIDs))]
-		eventID := uuid.NewString()
+		eventID := fmt.Sprintf("%s-%012d", runID, sequence)
 		event := profileUpdatedEvent{
 			Event:         eventProfileUpdated,
 			EventID:       eventID,

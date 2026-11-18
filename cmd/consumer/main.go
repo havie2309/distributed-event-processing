@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,6 +23,25 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("consumer: failed to load config: %v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", metrics.Handler())
+	metricsSrv := &http.Server{
+		Addr:    ":" + cfg.ConsumerMetricsPort,
+		Handler: mux,
+	}
+	metricsListener, err := net.Listen("tcp", metricsSrv.Addr)
+	if err != nil {
+		log.Fatalf(
+			"consumer: metrics listen failed addr=%s pid=%d: %v",
+			metricsSrv.Addr,
+			os.Getpid(),
+			err,
+		)
 	}
 
 	db, err := database.NewPostgresDB(cfg.PostgresDSN())
@@ -57,30 +77,30 @@ func main() {
 		time.Duration(cfg.KafkaRetryBackoffMS)*time.Millisecond,
 	)
 
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", metrics.Handler())
-	metricsSrv := &http.Server{
-		Addr:    ":" + cfg.ConsumerMetricsPort,
-		Handler: mux,
-	}
 	go func() {
-		log.Printf("consumer: metrics listening on :%s/metrics", cfg.ConsumerMetricsPort)
-		if err := metricsSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("consumer: metrics server failed: %v", err)
+		if err := metricsSrv.Serve(metricsListener); err != nil && err != http.ErrServerClosed {
+			log.Printf("consumer: metrics server failed; shutting down: %v", err)
+			stop()
 		}
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-
-	log.Printf("consumer: consuming topic=%s group=%s", cfg.KafkaTopicProfileUpdated, cfg.KafkaConsumerGroupID)
+	log.Printf(
+		"consumer: started pid=%d metrics=:%s/metrics topic=%s group=%s batch_size=%d",
+		os.Getpid(),
+		cfg.ConsumerMetricsPort,
+		cfg.KafkaTopicProfileUpdated,
+		cfg.KafkaConsumerGroupID,
+		cfg.KafkaBatchSize,
+	)
 
 	for {
 		select {
 		case <-ctx.Done():
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = metricsSrv.Shutdown(shutdownCtx)
+			if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+				log.Printf("consumer: metrics shutdown error: %v", err)
+			}
+			cancel()
 			log.Println("consumer: shutdown complete")
 			return
 		default:

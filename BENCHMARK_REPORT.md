@@ -72,6 +72,28 @@ Workload: 200,000 new events per run
 - Processing duration was estimated using PowerShell wall-clock timing, including startup and polling overhead.
 - Results do not establish production throughput.
 
+### Data Correctness Verification
+
+After three 200,000-event consumer benchmark runs:
+
+| Check | Result |
+| ----- | -----: |
+| Total persisted records | 610,100 |
+| Distinct event IDs | 610,100 |
+| Duplicate persisted event IDs | 0 |
+| DLQ end offset | 0 |
+| Final consumer lag | 0 |
+
+The final row count matches the expected 10,100 initial records plus 600,000 benchmark events.
+
+These checks found no missing or duplicate records under the tested conditions, assuming no unrelated writes.
+
+### Preliminary Bottleneck Analysis
+
+The `ingested_events` table maintains six PostgreSQL indexes, including a unique index on `event_id`.
+
+Index maintenance may contribute to write overhead during batch ingestion. Further profiling is required to determine whether PostgreSQL indexing, transaction commits, or consumer processing is the primary bottleneck.
+
 ## 5. Limitations
 
 - Benchmarks were performed in a local development environment.
