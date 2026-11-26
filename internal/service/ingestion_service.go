@@ -59,11 +59,20 @@ func (s *IngestionService) ProcessBatch(ctx context.Context, msgs []kafkago.Mess
 
 	records := make([]domain.IngestedEvent, 0, len(msgs))
 	startedAt := time.Now()
+	var parseDuration time.Duration
+	var persistDuration time.Duration
+	defer func() {
+		metrics.ObserveIngestBatchLatency(
+			float64(time.Since(startedAt).Microseconds())/1000,
+			float64(parseDuration.Microseconds())/1000,
+			float64(persistDuration.Microseconds())/1000,
+		)
+	}()
 
 	for _, msg := range msgs {
 		eventStart := time.Now()
 		if msg.HighWaterMark > 0 && msg.Offset >= 0 {
-			metrics.SetConsumerLag(msg.HighWaterMark - msg.Offset)
+			metrics.SetConsumerLag(msg.Partition, msg.HighWaterMark-msg.Offset-1)
 		}
 
 		record, err := ingestion.ParseProfileUpdatedMessage(msg)
@@ -83,12 +92,15 @@ func (s *IngestionService) ProcessBatch(ctx context.Context, msgs []kafkago.Mess
 
 		records = append(records, record)
 	}
+	parseDuration = time.Since(startedAt)
 
 	if len(records) > 0 {
+		persistStartedAt := time.Now()
 		_, err := s.withRetry(ctx, func(execCtx context.Context) error {
 			_, createErr := s.ingestRepo.CreateBatch(execCtx, records)
 			return createErr
 		})
+		persistDuration = time.Since(persistStartedAt)
 		if err != nil {
 			return fmt.Errorf("persist batch: %w", err)
 		}

@@ -13,10 +13,13 @@ import (
 var (
 	once sync.Once
 
-	ingestEventsTotal *prometheus.CounterVec
-	ingestLatencyMS   prometheus.Histogram
-	ingestConsumerLag prometheus.Gauge
-	ingestBatchSize   prometheus.Histogram
+	ingestEventsTotal       *prometheus.CounterVec
+	ingestLatencyMS         prometheus.Histogram
+	ingestConsumerLag       *prometheus.GaugeVec
+	ingestBatchSize         prometheus.Histogram
+	ingestBatchProcessingMS prometheus.Histogram
+	ingestBatchParseMS      prometheus.Histogram
+	ingestBatchPersistMS    prometheus.Histogram
 
 	kafkaPublishTotal *prometheus.CounterVec
 	kafkaPublishMS    prometheus.Histogram
@@ -37,15 +40,33 @@ func initMetrics() {
 		Buckets: []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000},
 	})
 
-	ingestConsumerLag = promauto.NewGauge(prometheus.GaugeOpts{
+	ingestConsumerLag = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "ingest_consumer_lag",
-		Help: "Latest observed Kafka consumer lag in offsets.",
-	})
+		Help: "Latest observed Kafka consumer lag in offsets by partition.",
+	}, []string{"partition"})
 
 	ingestBatchSize = promauto.NewHistogram(prometheus.HistogramOpts{
 		Name:    "ingest_batch_size",
 		Help:    "Batch size used by ingestion consumer.",
-		Buckets: []float64{1, 5, 10, 25, 50, 100, 200, 500},
+		Buckets: []float64{1, 5, 10, 25, 50, 100, 200, 500, 1000},
+	})
+
+	ingestBatchProcessingMS = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "ingest_batch_processing_latency_ms",
+		Help:    "End-to-end processing latency for one consumed batch in milliseconds.",
+		Buckets: []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000},
+	})
+
+	ingestBatchParseMS = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "ingest_batch_parse_latency_ms",
+		Help:    "JSON parsing and validation latency for one consumed batch in milliseconds.",
+		Buckets: []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000},
+	})
+
+	ingestBatchPersistMS = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "ingest_batch_persist_latency_ms",
+		Help:    "PostgreSQL persistence latency, including retries, for one consumed batch in milliseconds.",
+		Buckets: []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000},
 	})
 
 	kafkaPublishTotal = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -86,12 +107,19 @@ func ObserveIngestBatch(size int) {
 	ingestBatchSize.Observe(float64(size))
 }
 
-func SetConsumerLag(lag int64) {
+func ObserveIngestBatchLatency(processingMS, parseMS, persistMS float64) {
+	ensure()
+	ingestBatchProcessingMS.Observe(processingMS)
+	ingestBatchParseMS.Observe(parseMS)
+	ingestBatchPersistMS.Observe(persistMS)
+}
+
+func SetConsumerLag(partition int, lag int64) {
 	ensure()
 	if lag < 0 {
 		lag = 0
 	}
-	ingestConsumerLag.Set(float64(lag))
+	ingestConsumerLag.WithLabelValues(fmt.Sprintf("%d", partition)).Set(float64(lag))
 }
 
 func ObserveKafkaPublish(status string, latencyMS float64) {
