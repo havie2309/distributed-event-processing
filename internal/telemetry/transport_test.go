@@ -86,7 +86,11 @@ func TestStreamEndpointSendsSnapshotEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stream request failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close response body: %v", err)
+		}
+	}()
 
 	reader := bufio.NewReader(resp.Body)
 	line, err := reader.ReadString('\n')

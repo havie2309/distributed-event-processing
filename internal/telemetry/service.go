@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
@@ -106,6 +108,7 @@ func (s *Service) runKafkaLoop(ctx context.Context) {
 		s.logger.Info("kafka loop disabled: no topic configured")
 		return
 	}
+
 	reader := kafkago.NewReader(kafkago.ReaderConfig{
 		Brokers:         splitCSV(s.cfg.KafkaBrokers),
 		GroupID:         s.cfg.KafkaGroupID,
@@ -119,62 +122,95 @@ func (s *Service) runKafkaLoop(ctx context.Context) {
 		_ = reader.Close()
 	}()
 
-	backoff := 200 * time.Millisecond
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
+	const minBackoff = 200 * time.Millisecond
+	const maxBackoff = 2 * time.Second
 
-		batchCtx, cancel := context.WithTimeout(ctx, s.cfg.KafkaBatchWait)
-		msgs := make([]kafkago.Message, 0, s.cfg.KafkaBatchSize)
+	backoff := minBackoff
+
+	for ctx.Err() == nil {
+		batchCtx, cancel := context.WithTimeout(
+			ctx, s.cfg.KafkaBatchWait,
+		)
+
+		msgs := make(
+			[]kafkago.Message,
+			0,
+			s.cfg.KafkaBatchSize,
+		)
+
+		var fetchErr error
+
 		for len(msgs) < s.cfg.KafkaBatchSize {
 			msg, err := reader.FetchMessage(batchCtx)
 			if err != nil {
+				fetchErr = err
 				break
 			}
 			msgs = append(msgs, msg)
 		}
+
 		cancel()
 
-		if len(msgs) == 0 {
+		if ctx.Err() != nil {
+			return
+		}
+
+		if len(msgs) > 0 {
+			for _, msg := range msgs {
+				events, err := ParseKafkaMessage(msg)
+				if err != nil {
+					s.logger.Warn(
+						"invalid kafka payload",
+						"error", err,
+					)
+					continue
+				}
+
+				s.pushEvents(ctx, events)
+			}
+
+			if err := reader.CommitMessages(ctx, msgs...); err != nil {
+				s.logger.Warn("kafka commit failed", "error", err)
+				fetchErr = err
+			}
+
+			lag := reader.Lag()
+
+			if lag >= 0 {
+				s.aggregator.SetConsumerLag(float64(lag))
+
+				s.pushEvents(ctx, []NormalizedEvent{{
+					Timestamp:  time.Now().UTC(),
+					Source:     "kafka",
+					MetricName: "consumer_lag",
+					Value:      float64(lag),
+					Tags:       map[string]string{"status": "ok"},
+				}})
+			}
+		}
+
+		// Normal batch timeouts are not failures.
+		if fetchErr == nil ||
+			errors.Is(fetchErr, context.DeadlineExceeded) {
+			backoff = minBackoff
 			continue
 		}
 
-		for _, msg := range msgs {
-			events, err := ParseKafkaMessage(msg)
-			if err != nil {
-				s.logger.Warn("invalid kafka payload", "error", err)
-				continue
-			}
-			s.pushEvents(ctx, events)
-		}
-		if err := reader.CommitMessages(ctx, msgs...); err != nil {
-			s.logger.Warn("kafka commit failed", "error", err)
-		}
-
-		lag := reader.Lag()
-		if lag >= 0 {
-			s.aggregator.SetConsumerLag(float64(lag))
-			s.pushEvents(ctx, []NormalizedEvent{{
-				Timestamp:  time.Now().UTC(),
-				Source:     "kafka",
-				MetricName: "consumer_lag",
-				Value:      float64(lag),
-				Tags:       map[string]string{"status": "ok"},
-			}})
-		}
-		backoff = 200 * time.Millisecond
+		s.logger.Warn(
+			"kafka operation failed",
+			"error", fetchErr,
+			"retry_in", backoff,
+		)
 
 		select {
 		case <-ctx.Done():
 			return
-		default:
+		case <-time.After(backoff):
 		}
-		time.Sleep(backoff)
-		if backoff < 2*time.Second {
-			backoff *= 2
+
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
 		}
 	}
 }
@@ -184,7 +220,11 @@ func (s *Service) runRedisLoop(ctx context.Context) {
 		return
 	}
 	pubsub := s.redisClient.Subscribe(ctx, s.cfg.RedisChannel)
-	defer pubsub.Close()
+	defer func() {
+		if err := pubsub.Close(); err != nil {
+			s.logger.Warn("failed to close Redis pubsub", "error", err)
+		}
+	}()
 	ch := pubsub.Channel()
 
 	for {
